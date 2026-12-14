@@ -1,0 +1,21 @@
+{
+  "name": "pdf-facile",
+  "version": "1.0.0",
+  "description": "Modifier un PDF simplement, directement dans le navigateur",
+  "scripts": {
+    "assets": "node scripts/copy-pdfjs-assets.mjs",
+    "dev": "npm run assets && vite",
+    "build": "npm run assets && vite build",
+    "preview": "vite preview"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "vite": "^8.4.3"
+  },
+  "private": true,
+  "type": "module"
+}

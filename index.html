@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Modifiez vos PDF facilement, directement dans votre navigateur. Vos fichiers ne quittent jamais votre appareil." />
+    <title>PDF Facile</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M10 7h9l5 5v13H10z' fill='white'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand"><span class="logo"></span><span class="brand-name">PDF Facile</span></div>
+        <div class="filename" id="fileName"></div>
+        <div class="spacer"></div>
+        <div class="group" data-needs-doc>
+          <button class="icon-btn" id="undoBtn" title="Annuler (Ctrl+Z)" aria-label="Annuler"></button>
+          <button class="icon-btn" id="redoBtn" title="Rétablir (Ctrl+Y)" aria-label="Rétablir"></button>
+        </div>
+        <div class="group zoom" data-needs-doc>
+          <button class="icon-btn" id="zoomOutBtn" title="Dézoomer" aria-label="Dézoomer"></button>
+          <span id="zoomLabel">100 %</span>
+          <button class="icon-btn" id="zoomInBtn" title="Zoomer" aria-label="Zoomer"></button>
+        </div>
+        <button class="btn" id="openBtn"></button>
+        <button class="btn primary" id="downloadBtn" data-needs-doc></button>
+      </header>
+
+      <nav class="toolbar" id="toolbar" data-needs-doc aria-label="Outils"></nav>
+      <div class="hint" id="hint" data-needs-doc></div>
+      <div class="propbar" id="propbar" hidden></div>
+
+      <main class="workspace" data-needs-doc>
+        <aside class="sidebar">
+          <div class="side-title">Pages</div>
+          <div id="thumbs"></div>
+          <div class="side-actions">
+            <button class="btn small" id="addPdfBtn"></button>
+            <button class="btn small" id="addBlankBtn"></button>
+          </div>
+        </aside>
+        <section id="viewer"><div id="pages"></div></section>
+      </main>
+
+      <div id="welcome">
+        <div class="drop-card" id="dropCard">
+          <div class="drop-icon"></div>
+          <h1>Modifiez votre PDF en quelques clics</h1>
+          <p>Glissez un fichier PDF ici, ou</p>
+          <button class="btn primary big" id="welcomeOpenBtn">Choisir un PDF</button>
+          <ul class="features">
+            <li>Corriger le texte</li>
+            <li>Ajouter du texte, surligner</li>
+            <li>Signer, insérer une image</li>
+            <li>Remplir un formulaire</li>
+            <li>Fusionner, réorganiser, pivoter les pages</li>
+          </ul>
+          <p class="privacy" id="privacy"></p>
+        </div>
+      </div>
+
+      <div id="dropOverlay"><div>Déposez votre PDF ici</div></div>
+      <div id="busy" hidden><div class="spinner"></div><span id="busyText">Chargement…</span></div>
+      <div id="toasts" aria-live="polite"></div>
+    </div>
+
+    <dialog id="sigDialog">
+      <form method="dialog" class="dialog">
+        <h2>Votre signature</h2>
+        <p class="muted">Dessinez avec la souris, le doigt ou un stylet.</p>
+        <canvas id="sigPad" width="1000" height="360"></canvas>
+        <div class="sig-tools">
+          <div class="colors" id="sigColors"></div>
+          <button type="button" class="btn small" id="sigClear">Effacer</button>
+          <button type="button" class="btn small" id="sigLast" hidden>Reprendre ma dernière signature</button>
+        </div>
+        <div class="dialog-actions">
+          <button value="cancel" class="btn">Annuler</button>
+          <button value="ok" class="btn primary" id="sigOk">Placer la signature</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="pwdDialog">
+      <form method="dialog" class="dialog">
+        <h2>Ce PDF est protégé</h2>
+        <p class="muted" id="pwdMsg">Entrez le mot de passe pour l'ouvrir.</p>
+        <input type="password" id="pwdInput" autocomplete="off" />
+        <div class="dialog-actions">
+          <button value="cancel" class="btn">Annuler</button>
+          <button value="ok" class="btn primary">Ouvrir</button>
+        </div>
+      </form>
+    </dialog>
+
+    <input type="file" id="openInput" accept="application/pdf,.pdf" hidden />
+    <input type="file" id="addInput" accept="application/pdf,.pdf" multiple hidden />
+    <input type="file" id="imageInput" accept="image/*" hidden />
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
