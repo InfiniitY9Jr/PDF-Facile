@@ -1,6 +1,7 @@
 import './style.css';
 import { openPdf, renderPage, getTextLines, guessFont, getWidgets } from './viewer.js';
-import { exportPdf } from './export.js';
+import { exportPdf, PROJECT_FILE } from './export.js';
+import { ocrPage } from './ocr.js';
 import { ICONS } from './icons.js';
 import { CSS_FONTS, FONT_LABELS, FIRST_BASELINE, LINE_HEIGHT, rotPt, rgbToHex } from './geom.js';
 
@@ -36,7 +37,7 @@ const uid = (p) => `${p}${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 const TOOLS = [
   { id: 'select', label: 'Sélection', hint: 'Cliquez sur un élément ajouté pour le déplacer, le modifier ou le supprimer.' },
-  { id: 'edit', label: 'Modifier le texte', hint: 'Cliquez sur une ligne du document pour corriger son texte.' },
+  { id: 'edit', label: 'Modifier le texte', hint: 'Cliquez sur une ligne du document pour corriger son texte. Sur une image ou un scan, le texte est d’abord lu automatiquement.' },
   { id: 'text', label: 'Ajouter du texte', hint: 'Cliquez à l’endroit où vous voulez écrire.' },
   { id: 'highlight', label: 'Surligner', hint: 'Cliquez sur une ligne pour la surligner, ou tracez un rectangle.' },
   { id: 'whiteout', label: 'Masquer', hint: 'Tracez un rectangle pour cacher une zone sous du blanc.' },
@@ -157,6 +158,7 @@ function setTool(id) {
   for (const b of document.querySelectorAll('.tool')) b.classList.toggle('active', b.dataset.tool === id);
   const t = TOOLS.find((x) => x.id === id);
   $('hint').textContent = t?.hint || '';
+  if (id === 'edit' && state.pages.length) ensureText(state.pages[currentPageIndex()], true);
 }
 
 function toast(msg, kind = 'info') {
@@ -195,14 +197,17 @@ function askPassword(message) {
 
 /** Charge un fichier PDF comme source. Renvoie son id, ou null si l'utilisateur abandonne. */
 async function loadSource(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  return loadSourceBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+}
+
+async function loadSourceBytes(bytes, name) {
   let pdf;
   let password;
   try {
     pdf = await openPdf(bytes);
   } catch (e) {
     if (e?.name !== 'PasswordException') throw e;
-    let msg = `« ${file.name} » est protégé. Entrez le mot de passe pour l’ouvrir.`;
+    let msg = `« ${name} » est protégé. Entrez le mot de passe pour l’ouvrir.`;
     for (;;) {
       busy(false);
       password = await askPassword(msg);
@@ -218,7 +223,7 @@ async function loadSource(file) {
     }
   }
   const id = uid('s');
-  sources.set(id, { bytes, pdf, name: file.name, numPages: pdf.numPages, password, lines: new Map(), widgets: new Map() });
+  sources.set(id, { bytes, pdf, name, numPages: pdf.numPages, password, lines: new Map(), widgets: new Map() });
   return id;
 }
 
@@ -247,8 +252,16 @@ async function openFile(file) {
     images.clear();
     canvasCache.clear();
     thumbCache.clear();
-    state = { pages: await pagesFromSource(id), forms: {} };
-    fileName = file.name;
+    const project = await readProject(id);
+    if (project) {
+      (sources.get(id).pdf.loadingTask ?? sources.get(id).pdf).destroy?.();
+      sources.delete(id);
+      state = project.state;
+      fileName = project.fileName || file.name;
+    } else {
+      state = { pages: await pagesFromSource(id), forms: {} };
+      fileName = file.name;
+    }
     selectedId = null;
     showApp(true);
     fitWidth();
@@ -256,11 +269,62 @@ async function openFile(file) {
     setTool('select');
     renderAll();
     $('viewer').scrollTop = 0;
+    if (project) toast('Vos ajouts précédents sont de nouveau modifiables.', 'success');
   } catch (e) {
     console.error(e);
     toast('Impossible d’ouvrir ce fichier. Il est peut-être abîmé.', 'error');
   } finally {
     busy(false);
+  }
+}
+
+/**
+ * Si le PDF a été créé par PDF Facile, recharge les fichiers d'origine et les ajouts
+ * pour qu'ils restent modifiables. Renvoie null sinon.
+ */
+async function readProject(id) {
+  const pdf = sources.get(id).pdf;
+  let atts;
+  try {
+    atts = await pdf.getAttachments();
+  } catch {
+    return null;
+  }
+  if (!atts) return null;
+  const entries = atts instanceof Map ? [...atts] : Object.entries(atts);
+  const ids = new Map(entries.map(([k, v]) => [v.filename || k, { key: k, att: v }]));
+  const read = async (name) => {
+    const e = ids.get(name);
+    if (!e) return null;
+    if (e.att.content) return e.att.content;
+    return pdf.getAttachmentContent ? pdf.getAttachmentContent(e.key) : null;
+  };
+  if (!ids.has(PROJECT_FILE)) return null;
+  try {
+    const raw = await read(PROJECT_FILE);
+    if (!raw) return null;
+    const meta = JSON.parse(new TextDecoder().decode(raw));
+    if (meta.app !== 'pdf-facile' || meta.version !== 1) return null;
+    const idMap = new Map();
+    for (const s of meta.sources) {
+      const bytes = await read(s.file);
+      if (!bytes) return null;
+      const newId = await loadSourceBytes(new Uint8Array(bytes), s.name);
+      if (!newId) return null;
+      idMap.set(s.id, newId);
+    }
+    for (const m of meta.images) {
+      const bytes = new Uint8Array(await read(m.file));
+      const url = URL.createObjectURL(new Blob([bytes], { type: m.kind === 'jpg' ? 'image/jpeg' : 'image/png' }));
+      images.set(m.id, { bytes, kind: m.kind, url, w: m.w, h: m.h });
+    }
+    const st = meta.state;
+    for (const p of st.pages) if (p.src) p.src = idMap.get(p.src);
+    st.forms = Object.fromEntries(Object.entries(st.forms || {}).map(([k, v]) => [idMap.get(k), v]).filter(([k]) => k));
+    return { state: st, fileName: meta.fileName };
+  } catch (e) {
+    console.warn('Données PDF Facile illisibles', e);
+    return null;
   }
 }
 
@@ -296,7 +360,7 @@ async function download() {
   document.activeElement?.blur?.();
   busy('Préparation de votre PDF…');
   try {
-    const bytes = await exportPdf(state, sources, images);
+    const bytes = await exportPdf(state, sources, images, fileName);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const a = document.createElement('a');
     a.href = url;
@@ -536,14 +600,52 @@ async function loadPageContent(wrap) {
   const c = getCanvas(p);
   pg.querySelector('.canvas-holder').appendChild(c.canvas);
   const [{ lines }, widgets] = await Promise.all([getLines(p), getPageWidgets(p)]);
-  const lineLayer = pg.querySelector('.lines-layer');
+  fillLines(pg, lines);
+  buildForms(pg.querySelector('.forms-layer'), p, widgets);
+}
+
+function fillLines(pg, lines) {
+  const layer = pg.querySelector('.lines-layer');
+  layer.innerHTML = '';
   lines.forEach((l, n) => {
     const d = el('div', 'tline');
     d.dataset.n = n;
     place(d, l.x - 1, l.base - l.size * 0.95, l.w + 2, l.size * 1.2);
-    lineLayer.appendChild(d);
+    layer.appendChild(d);
   });
-  buildForms(pg.querySelector('.forms-layer'), p, widgets);
+}
+
+/** Pour une page sans texte (image, scan) : lit le texte de l'image puis rend les lignes cliquables. */
+const ocrRunning = new Set();
+async function ensureText(p, ask) {
+  if (!p.src) return false;
+  const s = sources.get(p.src);
+  const { lines, ocr } = await getLines(p);
+  if (lines.length || ocr) return false;
+  const key = pageKey(p);
+  if (ocrRunning.has(key)) return true;
+  ocrRunning.add(key);
+  busy('Lecture du texte de l’image…');
+  try {
+    const page = await s.pdf.getPage(p.index + 1);
+    const found = await ocrPage(page, (v) => busy(`Lecture du texte de l’image… ${Math.round(v * 100)} %`));
+    s.lines.set(p.index, Promise.resolve({ lines: found, styles: {}, ocr: true }));
+    for (const q of state.pages) {
+      if (q.src === p.src && q.index === p.index) {
+        const pg = pageEl(q);
+        if (pg) fillLines(pg, found);
+      }
+    }
+    if (found.length) toast(`Texte reconnu (${found.length} ligne${found.length > 1 ? 's' : ''}). Cliquez sur une ligne pour la corriger.`, 'success');
+    else if (ask) toast('Aucun texte n’a été trouvé sur cette page.', 'error');
+  } catch (e) {
+    console.error(e);
+    toast('La lecture du texte a échoué.', 'error');
+  } finally {
+    ocrRunning.delete(key);
+    busy(false);
+  }
+  return true;
 }
 
 function place(e, x, y, w, h) {
@@ -809,7 +911,10 @@ function onPagePointerDown(e, p, pg) {
     if (line) {
       e.preventDefault();
       createEdit(p, pg, +line.dataset.n, x);
-    } else select(null);
+    } else {
+      select(null);
+      ensureText(p, true);
+    }
   } else if (tool === 'highlight' || tool === 'whiteout') {
     e.preventDefault();
     drawRect(e, p, pg, x, y);

@@ -85,7 +85,9 @@ function fillForm(doc, values, helv) {
  * Construit le PDF modifié.
  * @returns {Promise<Uint8Array>}
  */
-export async function exportPdf(state, sources, images) {
+export const PROJECT_FILE = 'pdf-facile.json';
+
+export async function exportPdf(state, sources, images, fileName = '') {
   const pages = state.pages;
   const used = [...new Set(pages.filter((p) => p.src).map((p) => p.src))];
 
@@ -187,5 +189,30 @@ export async function exportPdf(state, sources, images) {
     }
   }
 
+  await attachProject(out, state, sources, images, fileName);
   return out.save();
+}
+
+/**
+ * Glisse dans le PDF les fichiers d'origine et la liste des ajouts, en pièces jointes,
+ * pour pouvoir tout retoucher en rouvrant le fichier dans PDF Facile.
+ */
+async function attachProject(out, state, sources, images, fileName) {
+  const srcIds = [...new Set(state.pages.filter((p) => p.src).map((p) => p.src))];
+  const imgIds = [...new Set(state.pages.flatMap((p) => p.annots.filter((a) => a.type === 'image').map((a) => a.imgId)))];
+  const meta = {
+    app: 'pdf-facile',
+    version: 1,
+    fileName,
+    state,
+    sources: srcIds.map((id, i) => ({ id, name: sources.get(id).name, file: `pdf-facile-source-${i + 1}.pdf` })),
+    images: imgIds.map((id, i) => {
+      const img = images.get(id);
+      return { id, kind: img.kind, w: img.w, h: img.h, file: `pdf-facile-image-${i + 1}.${img.kind}` };
+    }),
+  };
+  const opts = (mimeType) => ({ mimeType, description: 'PDF Facile : données pour retoucher ce document' });
+  await out.attach(new TextEncoder().encode(JSON.stringify(meta)), PROJECT_FILE, opts('application/json'));
+  for (const s of meta.sources) await out.attach(sources.get(s.id).bytes, s.file, opts('application/pdf'));
+  for (const m of meta.images) await out.attach(images.get(m.id).bytes, m.file, opts(m.kind === 'jpg' ? 'image/jpeg' : 'image/png'));
 }
