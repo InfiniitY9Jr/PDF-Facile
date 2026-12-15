@@ -175,6 +175,13 @@ textarea.form-field { resize: none; padding: 2px 3px; }
 .tbody { white-space: pre; outline: none; min-width: 1em; cursor: text; }
 .tbody:empty::before { content: attr(data-ph); color: #9aa3af; }
 .annot-text:hover:not(.selected) { outline: 1px dashed #9ab3f0; outline-offset: 2px; }
+.annot-edit { background: var(--bg); box-shadow: 0 0 0 var(--pad) var(--bg); }
+.annot-edit.has-clone:not(:focus-within) { background: transparent; box-shadow: none; }
+.annot-edit.has-clone:not(:focus-within) .tbody { color: transparent !important; }
+.annot-edit .clone { position: absolute; background: var(--bg); box-shadow: 0 0 0 var(--pad) var(--bg); pointer-events: none; }
+.annot-edit .clone img { display: block; }
+.annot-edit:focus-within .clone { display: none; }
+.btn.on-blue { background: var(--blue-soft); border-color: #bcd0fb; color: var(--blue); }
 .annot-edit:hover:not(.selected) { outline: 1px dashed #9ab3f0; outline-offset: 2px; }
 
 .grip {

@@ -2,8 +2,9 @@ import './style.css';
 import { openPdf, renderPage, getTextLines, guessFont, getWidgets } from './viewer.js';
 import { exportPdf, PROJECT_FILE } from './export.js';
 import { ocrPage } from './ocr.js';
+import { buildGlyphLibrary, composeLine } from './clone.js';
 import { ICONS } from './icons.js';
-import { CSS_FONTS, FONT_LABELS, FIRST_BASELINE, LINE_HEIGHT, rotPt, rgbToHex } from './geom.js';
+import { CSS_FONTS, FONT_LABELS, FIRST_BASELINE, LINE_HEIGHT, rotPt, rgbToHex, hexToRgb01 } from './geom.js';
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, html) {
@@ -615,6 +616,29 @@ function fillLines(pg, lines) {
   });
 }
 
+/** Résultats de lecture des images, par page : { canvas, k, lib } */
+const ocrCache = new Map();
+
+async function runOcr(p) {
+  const s = sources.get(p.src);
+  const page = await s.pdf.getPage(p.index + 1);
+  busy('Lecture du texte de l’image…');
+  try {
+    const res = await ocrPage(page, (v) => busy(`Lecture du texte de l’image… ${Math.round(v * 100)} %`));
+    ocrCache.set(pageKey(p), { canvas: res.canvas, k: res.k, lib: buildGlyphLibrary(res.lines) });
+    s.lines.set(p.index, Promise.resolve({ lines: res.lines, styles: {}, ocr: true }));
+    return res.lines;
+  } finally {
+    busy(false);
+  }
+}
+
+/** Données de lecture d'une page (relance la lecture si besoin, par exemple après réouverture). */
+async function getOcr(p) {
+  if (!ocrCache.has(pageKey(p))) await runOcr(p);
+  return ocrCache.get(pageKey(p));
+}
+
 /** Pour une page sans texte (image, scan) : lit le texte de l'image puis rend les lignes cliquables. */
 const ocrRunning = new Set();
 async function ensureText(p, ask) {
@@ -625,11 +649,8 @@ async function ensureText(p, ask) {
   const key = pageKey(p);
   if (ocrRunning.has(key)) return true;
   ocrRunning.add(key);
-  busy('Lecture du texte de l’image…');
   try {
-    const page = await s.pdf.getPage(p.index + 1);
-    const found = await ocrPage(page, (v) => busy(`Lecture du texte de l’image… ${Math.round(v * 100)} %`));
-    s.lines.set(p.index, Promise.resolve({ lines: found, styles: {}, ocr: true }));
+    const found = await runOcr(p);
     for (const q of state.pages) {
       if (q.src === p.src && q.index === p.index) {
         const pg = pageEl(q);
@@ -643,7 +664,6 @@ async function ensureText(p, ask) {
     toast('La lecture du texte a échoué.', 'error');
   } finally {
     ocrRunning.delete(key);
-    busy(false);
   }
   return true;
 }
@@ -811,9 +831,22 @@ function buildAnnot(a, p) {
   body.textContent = a.text;
   styleText(body, a);
   if (a.type === 'edit') {
-    e.style.background = a.bg;
-    e.style.boxShadow = `0 0 0 ${scale}px ${a.bg}`;
+    e.style.setProperty('--bg', a.bg);
+    e.style.setProperty('--pad', scale + 'px');
     body.style.minWidth = a.minW * scale + 'px';
+    if (a.clone && !a.cloneOff) {
+      // affichage avec les lettres de l'image ; le texte normal réapparaît pendant la saisie
+      e.classList.add('has-clone');
+      const c = el('div', 'clone');
+      place(c, a.clone.x - a.x, a.clone.top - a.y, a.clone.coverW, a.clone.h);
+      const img = el('img');
+      img.src = images.get(a.clone.imgId)?.url || '';
+      img.draggable = false;
+      img.style.width = a.clone.w * scale + 'px';
+      img.style.height = a.clone.h * scale + 'px';
+      c.appendChild(img);
+      e.appendChild(c);
+    }
   }
   const grip = el('div', 'grip', ICONS.move);
   grip.title = 'Déplacer';
@@ -830,6 +863,7 @@ function buildAnnot(a, p) {
 function finishTextEdit(a, p) {
   if (!p.annots.includes(a)) return;
   const unchanged = a.type === 'edit' && a.text === a.orig && !a.styled;
+  if (a.ocrLine && !a.cloneOff && !unchanged) return finishCloneEdit(a, p);
   if ((a.type === 'text' && !a.text.trim()) || unchanged) {
     p.annots = p.annots.filter((x) => x !== a);
     if (selectedId === a.id) selectedId = null;
@@ -839,6 +873,28 @@ function finishTextEdit(a, p) {
       updatePropbar();
     });
   }
+  if (JSON.stringify(state) !== history[hIndex]) commit();
+}
+
+/** Recompose la ligne corrigée avec les lettres de l'image d'origine. */
+async function finishCloneEdit(a, p) {
+  const text = a.text;
+  try {
+    const ocr = await getOcr(p);
+    if (a.text !== text || !p.annots.includes(a)) return; // modifiée entre-temps
+    const r = composeLine(ocr, { ...a.ocrLine, font: a.font, bold: a.bold, italic: a.italic }, text);
+    if (r) {
+      const blob = await new Promise((res) => r.canvas.toBlob(res, 'image/png'));
+      const id = uid('img');
+      images.set(id, { bytes: new Uint8Array(await blob.arrayBuffer()), kind: 'png', url: URL.createObjectURL(blob), w: r.canvas.width, h: r.canvas.height });
+      a.clone = { imgId: id, x: r.x, top: r.top, w: r.w, h: r.h, coverW: r.coverW };
+    }
+  } catch (e) {
+    console.error(e);
+    a.cloneOff = true;
+  }
+  if (document.activeElement?.closest?.(`.annot[data-id="${a.id}"]`)) return; // on écrit de nouveau dedans
+  refreshAnnots(p);
   if (JSON.stringify(state) !== history[hIndex]) commit();
 }
 
@@ -992,6 +1048,11 @@ async function createEdit(p, pg, n, clickX) {
     size, font, bold, italic, color, bg,
     text: line.text, orig: line.text, minW: line.w, cr: 0,
   };
+  if (line.ocr && line.chars) {
+    // ligne lue dans une image : la correction sera écrite avec les lettres de l'image
+    const rgb = (h) => hexToRgb01(h).map((v) => Math.round(v * 255));
+    a.ocrLine = { orig: line.text, chars: line.chars, region: line.region, base: line.base, size: line.size, lineIndex: n, ink: rgb(color), bg: rgb(bg) };
+  }
   const body = addAnnot(p, a, true);
   // place le curseur à peu près là où l'on a cliqué
   const node = body?.firstChild;
@@ -1113,6 +1174,7 @@ function updatePropbar() {
   const change = (fn, now = true) => {
     fn();
     a.styled = true;
+    if (a.ocrLine) a.cloneOff = true;
     refreshAnnots(p);
     if (now) commit();
   };
@@ -1165,6 +1227,18 @@ function updatePropbar() {
     bar.append(bold, italic);
 
     bar.appendChild(colorInput('Couleur du texte', a.color, (v) => change(() => (a.color = v))));
+    if (a.ocrLine) {
+      const orig = el('button', 'btn small' + (a.cloneOff ? '' : ' on-blue'), a.cloneOff ? 'Revenir aux lettres d’origine' : 'Lettres d’origine ✓');
+      orig.title = 'Écrire la correction avec les lettres de l’image elle-même';
+      keep(orig);
+      orig.onclick = async () => {
+        if (!a.cloneOff) return;
+        a.cloneOff = false;
+        await finishCloneEdit(a, p);
+        updatePropbar();
+      };
+      bar.appendChild(orig);
+    }
     if (a.type === 'edit') bar.appendChild(colorInput('Couleur du fond', a.bg, (v) => change(() => (a.bg = v)), 'Fond'));
   } else if (a.type === 'highlight') {
     bar.appendChild(el('span', 'prop-title', 'Surlignage'));

@@ -169,6 +169,13 @@ export async function exportPdf(state, sources, images, fileName = '') {
         const [dx, dy] = rotPt(0, a.h, a.cr);
         page.drawImage(img, { x: X(a.x + dx), y: Y(a.y + dy), width: a.w, height: a.h, rotate: degrees(a.cr) });
       } else if (a.type === 'text' || a.type === 'edit') {
+        if (a.type === 'edit' && a.clone && !a.cloneOff) {
+          // correction écrite avec les lettres de l'image d'origine
+          const c = a.clone;
+          page.drawRectangle({ x: X(c.x), y: Y(c.top + c.h), width: c.coverW, height: c.h, color: color(a.bg) });
+          page.drawImage(await getImage(c.imgId), { x: X(c.x), y: Y(c.top + c.h), width: c.w, height: c.h });
+          continue;
+        }
         const { font, clean } = await getFont(a.font, a.bold, a.italic);
         const lines = clean(a.text).split('\n');
         if (a.type === 'edit') {
@@ -199,7 +206,7 @@ export async function exportPdf(state, sources, images, fileName = '') {
  */
 async function attachProject(out, state, sources, images, fileName) {
   const srcIds = [...new Set(state.pages.filter((p) => p.src).map((p) => p.src))];
-  const imgIds = [...new Set(state.pages.flatMap((p) => p.annots.filter((a) => a.type === 'image').map((a) => a.imgId)))];
+  const imgIds = [...new Set(state.pages.flatMap((p) => p.annots.map((a) => a.imgId || a.clone?.imgId).filter(Boolean)))];
   const meta = {
     app: 'pdf-facile',
     version: 1,

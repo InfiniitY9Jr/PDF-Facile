@@ -14,7 +14,9 @@ Les fichiers ne quittent jamais l'appareil de l'utilisateur : tout est traité e
 - Annuler / rétablir illimité (Ctrl+Z / Ctrl+Y), téléchargement du résultat (Ctrl+S).
 - Ouvre les PDF protégés par mot de passe.
 - **PDF issus d'images ou de scans** : le texte est lu automatiquement (OCR en français, fait dans le
-  navigateur avec Tesseract) puis se corrige comme un PDF normal.
+  navigateur avec Tesseract) puis se corrige comme un PDF normal. La correction est écrite avec les
+  lettres de l'image elle-même (même police, même encre) ; le début de la ligne reste intact au pixel près.
+  Une lettre absente de la page est imitée avec la police standard la plus proche.
 - **Retouches ultérieures** : le PDF téléchargé contient, en pièces jointes, les fichiers d'origine et la
   liste des ajouts. En le rouvrant dans PDF Facile, tout reste modifiable.
 
